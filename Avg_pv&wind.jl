@@ -18,7 +18,16 @@ sort!(profiles, :local_time)
 CSV.write("data/profiles.csv", profiles)
 
 
-nrow(profiles)                                  # should be 24
-mean(profiles.pv), mean(profiles.wind)          # the capacity factors
-profiles.local_time[argmax(profiles.pv)]        # hour of the PV peak
-extrema(profiles.pv), extrema(profiles.wind)    # should lie between 0 and 1
+maisy_data = CSV.read("data/maisy_hourly.csv", DataFrame;comment="#")
+
+
+t_houses = DateTime.(maisy_data.datetime, dateformat"yyyy-mm-dd HH:MM:SS")
+maisy_data.local_time = hour.(t_houses) .%24
+
+mean_load_hh1_per_hour = combine(groupby(maisy_data, :local_time), :hh_1000 => mean => :loadhh1)
+
+sort!(mean_load_hh1_per_hour, :local_time)
+load1 = mean_load_hh1_per_hour.loadhh1
+factor = load1 ./ maximum(load1)
+
+P_load = [buses.P_pu[j] * factor[t] for j in 1:nb, t in 1:24]
