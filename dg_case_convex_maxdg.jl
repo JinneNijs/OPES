@@ -114,24 +114,23 @@ end
 @constraint(m, S_pv[1]==0)
 @constraint(m, S_wt[1]==0)
 
-@objective(m, Min, sum(r[k]*l[k,t] for k in 1:nl, t in 1:T))
+@objective(m, Max, sum(S_pv[j] + S_wt[j] for j in 1:nb))
 optimize!(m)
 
 
-println("DG case convex results:")
+println("DG case convex results, max DG:")
 tp = argmax(factor)
-println(sum(r[k]*value(l[k,tp]) for k in 1:nl) * 10_000)    # ≈ 202 kW
-println(sqrt(minimum(value.(v))))                           # ≈ 0.913
-println(objective_value(m) * 10_000)    # kWh per day
+println(sum(r[k]*value(l[k,tp]) for k in 1:nl) * 10)    # Loss in MW
+println("Min voltage:" ,sqrt(minimum(value.(v))))       
+println("Max voltage:", sqrt(maximum(value.(v))))                    # > 0.95
+println(objective_value(m)*10) # DG in MW
 
 
 println(termination_status(m))
 println(sum(value.(S_pv)) * 10, " MW PV, ", sum(value.(S_wt)) * 10, " MW wind")
 println(sqrt(maximum(value.(v))))
 
-for j in 1:nb
-    println(j, "  PV ", round(value(S_pv[j])*10, digits=2), "  wind ", round(value(S_wt[j])*10, digits=2))
-end
+
 
 gap = maximum(value(l[k,t])*value(v[from[k],t]) - value(P[k,t])^2 - value(Q[k,t])^2 for k in 1:nl, t in 1:T)
 println("largest SOC gap: ", gap)   
