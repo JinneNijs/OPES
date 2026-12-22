@@ -78,6 +78,7 @@ function solve_model(lambda, P_load, Q_load)
 
     ### Setting up the optimization model 
     m = Model(Ipopt.Optimizer)
+    set_optimizer_attribute(m, "max_iter", 10_000)
     set_silent(m)
 
     # Setting the variables of the model
@@ -141,7 +142,7 @@ end
 
 
 results = DataFrame()
-for lam in [0.001; 0.1:0.1:1.0]
+for lam in [0.001; 0.1:0.05:1.0]
     res = solve_model(lam, P_load, Q_load)
     push!(results, (lambda=lam, f_loss=res.f_loss, f_DG= res.f_DG, loss=res.loss .*365 ./1000, inverted_DG=(1 ./res.DG) ./1000,DG=res.DG, gap=res.gap, status=string(res.status)))
 end
@@ -149,5 +150,5 @@ println(results)
 CSV.write("data/pareto_base_hh1.csv", results)
 
 
-scatter(results.inverted_DG, results.loss, xlabel="Installed DG [kW-1]", ylabel="Loss [MWh/day]", label="Household 1")
+scatter(results.inverted_DG, results.loss, xlabel="1/ΣDG [1/kW]", ylabel="Loss [MWh/year]", label="Household 1")
 savefig("pareto__base_hh1.png")
