@@ -25,7 +25,7 @@ Q_kVar = buses.Q_kVAr
 buses.P_pu = P_kW .*1e3 ./ S_base
 buses.Q_pu = Q_kVar .*1e3 ./ S_base
 
-
+S_max = 1e6 / S_base # max power for PV and wind generation in per unit
 
 
 #### Loading in data for PV and wind generation, as well as household load profiles, and calculating the average electricity generation and load per hour.
@@ -63,6 +63,8 @@ P_load = [buses.P_pu[j] * factor[t] for j in 1:nb, t in 1:24]
 Q_load = [buses.Q_pu[j] * factor[t] for j in 1:nb, t in 1:24]
 
 
+
+
 size(P_load)                    # (33, 24)
 maximum(factor)                 # 1.0
 maximum(sum(P_load, dims=1))    # 0.3715
@@ -75,10 +77,16 @@ m = Model(Ipopt.Optimizer)
 
 
 
- @variable(m,0.8^2<=v[1:nb,1:T] <=1.1^2)
+ @variable(m,0.95^2<=v[1:nb,1:T] <=1.05^2)
  @variable(m,P[1:nl,1:T])
  @variable(m,Q[1:nl,1:T])
  @variable(m, l[1:nl,1:T] >= 0)
+ @variable(m, 0<= S_pv[1:nb]<=S_max)
+ @variable(m, 0<= S_wt[1:nb]<=S_max)
+
+
+@expression(m, P_pv[j in 1:nb, t in 1:T], S_pv[j] * profiles.pv[t])
+@expression(m, P_wt[j in 1:nb, t in 1:T], S_wt[j] * profiles.wind[t])
 
 for t in 1:T
     fix(v[1,t],1.0;force=true)
@@ -94,16 +102,33 @@ for t in 1:T
         i = from[k]
         j = to[k]
         children = findall(from .==j)
-        @constraint(m, P[k,t] - r[k]*l[k,t] == P_load[j,t] + sum(P[c,t] for c in children;init=0))
+        @constraint(m, P[k,t] + P_pv[j,t] + P_wt[j,t] - r[k]*l[k,t] == P_load[j,t]  + sum(P[c,t] for c in children;init=0))
         @constraint(m, Q[k,t] - x[k]*l[k,t] == Q_load[j,t] + sum(Q[c,t] for c in children;init=0))
         @constraint(m, v[j,t] == v[i,t]-2*(r[k]*P[k ,t] + x[k]*Q[k,t]) + (r[k]^2 + x[k]^2)*l[k,t])
         @constraint(m, l[k,t]*v[i,t] == (P[k,t]^2 + Q[k,t]^2))
+        
     end
 end
+
+@constraint(m, [j in 1:nb], S_pv[j]+ S_wt[j] <= S_max)
+@constraint(m, S_pv[1]==0)
+@constraint(m, S_wt[1]==0)
+
 @objective(m, Min, sum(r[k]*l[k,t] for k in 1:nl, t in 1:T))
 optimize!(m)
 
+
+println("DG case results:")
 tp = argmax(factor)
 println(sum(r[k]*value(l[k,tp]) for k in 1:nl) * 10_000)    # ≈ 202 kW
 println(sqrt(minimum(value.(v))))                           # ≈ 0.913
 println(objective_value(m) * 10_000)    # kWh per day
+
+
+println(termination_status(m))
+println(sum(value.(S_pv)) * 10, " MW PV, ", sum(value.(S_wt)) * 10, " MW wind")
+println(sqrt(maximum(value.(v))))
+
+for j in 1:nb
+    println(j, "  PV ", round(value(S_pv[j])*10, digits=2), "  wind ", round(value(S_wt[j])*10, digits=2))
+end-
