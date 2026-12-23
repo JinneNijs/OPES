@@ -131,4 +131,4 @@ println(sqrt(maximum(value.(v))))
 
 for j in 1:nb
     println(j, "  PV ", round(value(S_pv[j])*10, digits=2), "  wind ", round(value(S_wt[j])*10, digits=2))
-end-
+end

@@ -1,4 +1,4 @@
-    using JuMP, Ipopt, CSV, DataFrames, Plots, Dates, Statistics
+    using JuMP, Ipopt, CSV, DataFrames, Plots, Dates, Statistics, MosekTools
 
 
     #Loading data and initializing parameters for the optimization model
@@ -75,11 +75,15 @@
 
     T = 24
 
-    function solve_model(lambda, P_load, Q_load; svc=false, vr= false, ess=false,bounds=(min_loss=0, max_loss=1, min_DG=0, max_DG=1))
+    function solve_model(lambda, P_load, Q_load; svc=false, vr= false, ess=false,bounds=(min_loss=0, max_loss=1, min_DG=0, max_DG=1), exact = false)
 
+        
         ### Setting up the optimization model 
-        m = Model(Ipopt.Optimizer)
-        set_optimizer_attribute(m, "max_iter", 10_000)
+        
+        m = exact ? Model(Ipopt.Optimizer) : Model(Mosek.Optimizer)
+        if exact
+            set_optimizer_attribute(m, "max_iter", 10_000)
+        end
         set_silent(m)
 
         # Setting the variables of the model
@@ -119,7 +123,11 @@
                 @constraint(m, P[k,t] + P_pv[j,t] + P_wt[j,t] +P_ess[j,t] - r[k]*l[k,t] == P_load[j,t]  + sum(P[c,t] for c in children;init=0)) #Active power balance at each bus for each hour
                 @constraint(m, Q[k,t] + Q_svc[j,t] - x[k]*l[k,t] == Q_load[j,t] + sum(Q[c,t] for c in children;init=0)) # Reactive power balance at each bus for each hour
                 @constraint(m, v[j,t] == v[i,t]-2*(r[k]*P[k ,t] + x[k]*Q[k,t]) + (r[k]^2 + x[k]^2)*l[k,t]) # Voltage drop from bus i to j at each hour
-                @constraint(m, l[k,t]*v[i,t] >= (P[k,t]^2 + Q[k,t]^2)) # Current definition: == exact, non-convex ; >= SOC relaxation, convex
+                if exact
+                    @constraint(m, l[k,t]*v[i,t] == (P[k,t]^2 + Q[k,t]^2)) # Current definition: == exact, non-convex ; >= SOC relaxation, convex
+                else
+                    @constraint(m, [0.5*l[k,t], v[i,t], P[k,t], Q[k,t]] in RotatedSecondOrderCone()) # Current definition: == exact, non-convex ; >= SOC relaxation, convex
+                end
                 
             end
         end
@@ -155,7 +163,7 @@
         return Q_svc
     end
 
-    function get_bounds(P_load, Q_load; kwargs...)
+    function get_bounds(P_load, Q_load; exact = true, kwargs...)
         a = solve_model(1, P_load, Q_load; kwargs...)
         b = solve_model(0, P_load, Q_load; kwargs...)
         rough = (min_loss=a.loss, max_loss=b.loss, min_DG=a.DG, max_DG=b.DG)
@@ -173,9 +181,9 @@
     
     results = DataFrame()
     for (name, sw) in cases
-        bounds = get_bounds(P_load, Q_load; sw...)
+        bounds = get_bounds(P_load, Q_load; exact=true, sw...)
         for lam in [0.001; 0.1:0.1:1.0]
-            res = solve_model(lam, P_load, Q_load; bounds=bounds, sw...)
+            res = solve_model(lam, P_load, Q_load; bounds=bounds, exact=true, sw...)
             push!(results, (case=name, lambda=lam, f_loss=res.f_loss, f_DG= res.f_DG, loss_MWh_year=res.loss .*365 ./1000, inverted_DG=(1 ./res.DG) ./1000, svc_kVAr = res.svc_kVAr, DG=res.DG, gap=res.gap, status=string(res.status)))  
 
         end
@@ -188,4 +196,3 @@
 
     CSV.write("data/pareto_vr_results.csv", results)
     
-
